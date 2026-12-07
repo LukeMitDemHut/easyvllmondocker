@@ -251,9 +251,42 @@ def get_container_runtime_state(container_name: str) -> Optional[Dict[str, Any]]
     }
 
 
+def _container_http_healthy(container_name: str, port: int = 8000,
+                            timeout_seconds: float = 3.0) -> bool:
+    """
+    Probe a container's local vLLM health endpoint.
+
+    Runs a tiny python3 one-liner inside the container (python3 is always
+    present in vLLM images, curl may not be) and returns True when
+    http://127.0.0.1:<port>/health answers successfully. Any failure --
+    port not bound yet, engine dead, exec unavailable -- simply returns
+    False, so the caller can keep polling.
+    """
+    probe = (
+        "import sys, urllib.request; urllib.request.urlopen("
+        f"'http://127.0.0.1:{int(port)}/health', timeout={timeout_seconds}); sys.exit(0)"
+    )
+    try:
+        result = subprocess.run(
+            ['docker', 'exec', container_name, 'python3', '-c', probe],
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds + 10,
+        )
+        return result.returncode == 0
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+
+
 def wait_for_container_ready(container_name: str, timeout: int = None, check_interval: int = 5) -> bool:
     """
-    Wait for container to be healthy by checking logs for startup completion.
+    Wait for a container's vLLM server to become ready.
+
+    Readiness is detected by polling the container's own /health endpoint,
+    which works for both the Python (uvicorn) and Rust (vllm-rs) frontends
+    and is what actually determines whether the model can serve requests.
+    Log output is not used as a readiness signal; it is only consulted to
+    fail fast on known startup errors (e.g. GPT-OSS harmony vocab failures).
     
     Args:
         container_name: Name of the container to monitor
@@ -386,7 +419,7 @@ def wait_for_container_ready(container_name: str, timeout: int = None, check_int
                 stop_failed_startup_container(container_name)
                 return False
 
-            if 'Application startup complete' in log_output:
+            if _container_http_healthy(container_name):
                 elapsed = int(time.time() - start_time)
                 print(f" ready in {elapsed}s ✓")
                 return True
@@ -585,6 +618,14 @@ def start_container(
     if 'HF_TOKEN' in os.environ:
         cmd.extend(['-e', f'HF_TOKEN={os.environ["HF_TOKEN"]}'])
 
+    # Extra container environment variables from the model config
+    # (`env:` / `vllm-env:` maps in YAML, e.g. VLLM_USE_RUST_FRONTEND=1).
+    extra_env = (flat_params.get('env') or flat_params.get('vllm-env')
+                 or flat_params.get('vllm_env') or {})
+    if isinstance(extra_env, dict):
+        for env_key, env_val in extra_env.items():
+            cmd.extend(['-e', f'{env_key}={env_val}'])
+
     # In offline (air-gapped) environments, instruct HuggingFace libraries to
     # use only the local model cache and never attempt network requests.
     # This prevents vLLM's is_mistral_model_repo() / hf_list_repo_files()
@@ -630,7 +671,7 @@ def start_container(
     
     # Add all other parameters as vLLM flags
     for key, value in flat_params.items():
-        if key not in ['model', 'gpus', 'cpuset-cpus', 'shm-size', 'additional_flags', 'vllm-image', 'vllm_image', 'vllm-platform', 'vllm_platform']:
+        if key not in ['model', 'gpus', 'cpuset-cpus', 'shm-size', 'additional_flags', 'vllm-image', 'vllm_image', 'vllm-platform', 'vllm_platform', 'env', 'vllm-env', 'vllm_env']:
             # Convert underscores to hyphens for command-line flags
             flag_name = key.replace('_', '-')
             cmd.extend([f'--{flag_name}', str(value)])

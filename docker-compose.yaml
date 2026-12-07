@@ -16,8 +16,12 @@ services:
       - LITELLM_SALT_KEY=${LITELLM_SALT_KEY}
       - UI_USERNAME=${LITELLM_USERNAME}
       - UI_PASSWORD=${LITELLM_PASSWORD}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
 
@@ -39,6 +43,19 @@ services:
     restart: unless-stopped
 
   # --- PROMETHEUS ---
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    container_name: redis
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
   prometheus:
     image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.12.0}
     container_name: prometheus
@@ -110,4 +127,6 @@ volumes:
   prometheus_data:
     driver: local
   postgres_data:
+    driver: local
+  redis_data:
     driver: local

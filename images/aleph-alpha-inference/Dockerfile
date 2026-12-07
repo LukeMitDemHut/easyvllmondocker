@@ -1,5 +1,5 @@
-# Thin image: stock vLLM + the Aleph Alpha plugin (provides Kolibri-1 model class
-# and the kolibri1 reasoning/tool parsers).
+# Thin image: stock vLLM + the Aleph Alpha plugin (provides the Bienenelfe-1
+# model class Kolibri1ForCausalLM plus the kolibri1 reasoning/tool parsers).
 #
 # The plugin is a tiny pure-Python wheel and is installed with --no-deps so the
 # base image vLLM/torch/transformers stay untouched. At the time of writing,

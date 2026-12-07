@@ -1,4 +1,5 @@
-# Aleph Alpha Kolibri-1 needs the vendor vLLM plugin (aleph-alpha-inference).
+# Aleph Alpha Bienenelfe-1 (HF repo renamed from Kolibri-1) needs the vendor
+# vLLM plugin (aleph-alpha-inference).
 # The stock vllm/vllm-openai image does NOT provide the kolibri1 model/parsers.
 #
 #   - amd64 servers: no build needed, point vllm-image at the official image:
@@ -7,8 +8,8 @@
 #     arm64 image from this repo first (see README "Models Requiring Custom Images"):
 #       docker build -t easyvllm/aleph-alpha-inference:1.0.0-vllm0.29.0-arm64 images/aleph-alpha-inference/
 models:
-  - Aleph-Alpha/Kolibri-1:
-      model: Aleph-Alpha/Kolibri-1
+  - Aleph-Alpha/Bienenelfe-1:
+      model: Aleph-Alpha/Bienenelfe-1
       # Thin image: stock arm64 vLLM + the vendor plugin (built from images/).
       vllm-image: easyvllm/aleph-alpha-inference:1.0.0-vllm0.29.0-arm64
       gpus: [0]

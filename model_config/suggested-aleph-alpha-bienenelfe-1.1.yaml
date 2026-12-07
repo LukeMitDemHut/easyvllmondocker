@@ -1,0 +1,35 @@
+# Aleph Alpha Bienenelfe-1.1 needs the vendor vLLM plugin aleph-alpha-inference>=3
+# (sparse-attention successor of Bienenelfe-1 / Kolibri-1: 2 dense + 48 MoE
+# layers, indexed sparse attention instead of full-attention layers, KV-cache
+# QAT). The stock vllm/vllm-openai image does NOT provide the model/parsers.
+#
+#   - amd64 servers: no build needed, point vllm-image at the official image
+#     (matching tag per vendor README, e.g.
+#     ghcr.io/aleph-alpha/aleph-alpha-inference:3.0.0-vllm0.33.0)
+#   - DGX Spark (arm64): build the thin arm64 image from this repo first:
+#       docker build -t easyvllm/aleph-alpha-inference:3.0.0-vllm0.33.0-arm64 images/aleph-alpha-inference-1.1/
+#
+# Plugin 3.0.0 forces the 1.1 serving layout itself (BF16 main KV cache,
+# block_size=128, FLASH_ATTN backend with flash_attn_version=4, TP=1):
+#   - do NOT set kv-cache-dtype - the indexed layers keep their own 4-bit KV
+#   - do NOT override attention backends - the plugin rejects them
+#   - if a linear/mm FP8 kernel error appears on GB10, try linear-backend:
+#     triton (same block-scale FP8 weights as Bienenelfe-1)
+# Vendor-tested on SM90 (H100) and SM100/103 only; on GB10 (SM12x) the kernels
+# compile against the local sm_121 arch but are NOT vendor-tested - treat as
+# experimental. First start JIT-compiles several CUDA kernels (minutes).
+models:
+  - Aleph-Alpha/Bienenelfe-1.1:
+      model: Aleph-Alpha/Bienenelfe-1.1
+      # Thin image: stock arm64 vLLM 0.33 + vendor plugin 3.0.0
+      # (built from images/aleph-alpha-inference-1.1/).
+      vllm-image: easyvllm/aleph-alpha-inference:3.0.0-vllm0.33.0-arm64
+      gpus: [0]
+      tensor-parallel-size: 1
+      # ~77.6 GB weights in ~121 GB unified memory; raise if KV-heavy
+      # workloads need more cache headroom.
+      gpu-memory-utilization: 0.75
+      reasoning-parser: bienenelfe1
+      tool-call-parser: bienenelfe1
+      additional_flags:
+        - --enable-auto-tool-choice

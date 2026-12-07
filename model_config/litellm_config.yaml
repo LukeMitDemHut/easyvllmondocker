@@ -3,6 +3,14 @@ litellm_settings:
   # log_raw_request_response: True
   drop_params: false  # Allow dropping unsupported params
   modify_params: false  # Allow modifying request params
+  # Redis-backed coordination for proxy-wide state (rate limits, budgets,
+  # cache invalidation, scheduled-job lock). Response caching itself stays
+  # per-request opt-in via "cache": true in the request.
+  cache: True
+  cache_params:
+    type: redis
+    host: os.environ/REDIS_HOST
+    port: os.environ/REDIS_PORT
   
 general_settings:
   # store_model_in_db: true
@@ -16,5 +24,8 @@ router_settings:
       num_retries: 0
   enable_pre_call_checks: false
   routing_strategy: "simple-shuffle"  # Distribute load evenly
+  # Redis-shared router state: deployment cooldowns, usage/latency routing.
+  redis_host: os.environ/REDIS_HOST
+  redis_port: os.environ/REDIS_PORT
   
 # Models will be dynamically registered via API

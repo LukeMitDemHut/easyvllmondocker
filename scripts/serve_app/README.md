@@ -40,6 +40,12 @@ scripts/
   - CPU pinning via `cpuset-cpus` parameter
   - Shared memory size via `shm-size` parameter
   - Additional CLI flags via `additional_flags` list
+  - Container environment variables via `env:` / `vllm-env:` maps (passed to
+    `docker run` as `-e KEY=VALUE`, per model)
+  - Per-model image and platform via `vllm-image` / `vllm-platform`
+  - Readiness detection via the container's own `/health` endpoint (works for
+    the Python uvicorn and Rust `vllm-rs` frontends); logs are only used to
+    fail fast on known startup errors
   - Automatic parameter conversion (underscores to hyphens)
 
 ### `container_manager.py` - Container Management

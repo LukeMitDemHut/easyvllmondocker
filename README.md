@@ -5,6 +5,7 @@
 - Multi-model configuration and deployment
 - Unified API gateway with access control (LiteLLM)
 - Full monitoring stack (Prometheus + Grafana)
+- Redis-backed shared gateway state across LiteLLM workers
 - Simple YAML configuration and CLI management
 
 Perfect for teams that need a **production-grade inference setup without the complexity** of Kubernetes or multi-node orchestration.
@@ -138,7 +139,7 @@ Included suggestions:
 ### 4. Start Services
 
 ```bash
-# Start infrastructure (gateway, database, monitoring)
+# Start infrastructure (gateway, database, redis, monitoring)
 docker compose up -d
 
 # Deploy models
@@ -150,6 +151,7 @@ docker compose up -d
 - **API Gateway**: http://localhost:8000/ui
 - **Grafana Dashboards**: http://localhost:3000 (admin/your-password)
 - **Prometheus**: http://localhost:9090
+- **Redis**: internal only (no exposed port; shared gateway state)
 
 ## 📖 Usage
 
@@ -298,6 +300,7 @@ models:
 | `max-num-seqs`           | Maximum sequences per iteration      | `256`    | Reduce for lower memory            |
 | `enable-prefix-caching`  | Enable prefix caching                | `true`   | Improves repeated prompts          |
 | `additional_flags`       | List of extra CLI flags              | None     | See example below                  |
+| `env`                    | Container environment variables      | None     | Map of `KEY: VALUE`; see below     |
 
 All vLLM parameters supported. Use underscores (converted to hyphens automatically).
 
@@ -313,6 +316,35 @@ models:
         - --trust-remote-code
         - --disable-log-stats
 ```
+
+#### Setting container environment variables (`env`)
+
+Some models or vLLM features need environment variables *inside the
+container* — for example `VLLM_USE_RUST_FRONTEND=1`, used by the
+[vLLM recipes](https://recipes.vllm.ai) to enable the Rust CLI frontend.
+Set them per model with an `env:` map; every entry is passed to
+`docker run` as `-e KEY=VALUE`, for that model's container only:
+
+```yaml
+models:
+  - nvidia/Qwen3.8-27B-NVFP4:
+      model: nvidia/Qwen3.8-27B-NVFP4
+      vllm-image: vllm/vllm-openai:qwen38
+      env:
+        VLLM_USE_RUST_FRONTEND: "1"
+      additional_flags:
+        - --async-scheduling
+```
+
+Notes:
+
+- `env:` is container configuration. Like `vllm-image:`, it is never
+  forwarded to vLLM as a CLI flag; the aliases `vllm-env:` / `vllm_env:`
+  work the same way.
+- Values are passed as strings. Quote booleans if the variable expects
+  lowercase — bare YAML `true` / `false` arrive as `True` / `False`.
+- The map only affects this model's container; it does not modify `.env`,
+  the host environment, or any other model container.
 
 #### Multi-Model GPU Strategies
 
@@ -362,8 +394,8 @@ config; it overrides `VLLM_IMAGE` only for that model container:
 
 ```yaml
 models:
-  - Aleph-Alpha/Kolibri-1:
-      model: Aleph-Alpha/Kolibri-1
+  - Aleph-Alpha/Bienenelfe-1:
+      model: Aleph-Alpha/Bienenelfe-1
       vllm-image: easyvllm/aleph-alpha-inference:1.0.0-vllm0.29.0-arm64
 ```
 
@@ -373,7 +405,7 @@ Precedence: YAML `vllm-image` > `.env` `VLLM_IMAGE` > default
 `./serve` skips the registry pull when the image already exists locally, so
 locally built images work out of the box and daily restarts stay pull-free.
 
-**Example: Aleph Alpha Kolibri-1 on DGX Spark (arm64).** Kolibri requires the
+**Example: Aleph Alpha Bienenelfe-1 (formerly Kolibri-1) on DGX Spark (arm64).** Bienenelfe requires the
 vendor plugin package `aleph-alpha-inference` (model class `Kolibri1ForCausalLM`
 plus the `kolibri1` reasoning/tool parsers). The published vendor image is
 amd64-only, but the plugin is a tiny pure-Python wheel, so a stock vLLM arm64
@@ -389,9 +421,34 @@ On amd64 servers, use the official published image instead:
 vllm-image: ghcr.io/aleph-alpha/aleph-alpha-inference:1.0.0-vllm0.29.0
 ```
 
-See `model_config/suggested-aleph-alpha-kolibri-1.yaml` for the full config,
+See `model_config/suggested-aleph-alpha-bienenelfe-1.yaml` for the full config,
 including the `linear-backend: triton` override required on GB10 (SM12x)
 hardware, where the default cutlass block-scale FP8 kernel is not supported.
+
+Note: Hugging Face renamed the repo `Aleph-Alpha/Kolibri-1` to
+`Aleph-Alpha/Bienenelfe-1` (old links redirect). The vendor plugin identifiers
+are unchanged: model class `Kolibri1ForCausalLM`, parsers `kolibri1`.
+
+**Example: Aleph Alpha Bienenelfe-1.1 on DGX Spark (arm64).** Bienenelfe 1.1 is the
+sparse-attention successor of Bienenelfe 1 and requires vendor plugin
+`aleph-alpha-inference>=3` on vLLM 0.33 (parsers `bienenelfe1`; the old
+`kolibri1` parser names stay registered). Unlike Bienenelfe-1, the plugin's full
+dependency set is needed (flash-attn-4, quack-kernels, nvidia-cutlass-dsl[cu13]),
+but those ship as arch-independent wheels that JIT-compile their CUDA on first
+use, so the thin arm64 recipe still applies:
+
+```bash
+docker build -t easyvllm/aleph-alpha-inference:3.0.0-vllm0.33.0-arm64 images/aleph-alpha-inference-1.1/
+```
+
+Caveats: the sparse kernels are vendor-tested only on SM90 (H100) and SM100/103
+(datacenter Blackwell); on GB10 (SM12x) they compile against the local sm_121
+arch but are officially unsupported - treat as experimental. The first container
+start runs several nvcc JIT builds (several minutes); the compiled extensions
+land in `/root/.cache/torch_extensions`, which is ephemeral unless a volume is
+mounted, so every recreated container pays the compile cost once.
+
+See `model_config/suggested-aleph-alpha-bienenelfe-1.1.yaml` for the full config.
 
 ---
 
@@ -524,6 +581,24 @@ Models are registered dynamically via API by the serve script.
 You will want to configure LiteLLM with different user groups, API-Keys and rate limits depending on your use case under the litellm-address eg. http://localhost:8000 .
 
 See [LiteLLM documentation](https://docs.litellm.ai/) for all configuration options.
+
+#### Redis (shared gateway state)
+
+The stack ships a `redis:7-alpine` service. With more than one LiteLLM worker
+(`LITELLM_NUM_WORKERS`, default here: 10), almost all enforced state — deployment
+cooldowns, rate limits, budgets, cache invalidation, the scheduled-job lock — is
+otherwise kept per worker, so effects get multiplied by the worker count. The
+connection is wired in two places (env vars alone are not enough, see
+[What Needs Redis](https://docs.litellm.ai/docs/proxy/redis_requirements)):
+
+- `docker-compose.yaml`: `redis` service + `REDIS_HOST`/`REDIS_PORT` on the `litellm`
+  service, healthcheck-gated like postgres
+- `model_config/litellm_config.yaml`: `router_settings.redis_host/redis_port`
+  (shared router state) and `litellm_settings.cache: True` + `cache_params.type: redis`
+  (proxy-wide coordination)
+
+Response caching itself stays request-level opt-in: requests only get cached when
+they send `"cache": true`.
 
 ### Extending Prometheus Configuration
 
